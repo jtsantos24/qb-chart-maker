@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>QB chart maker</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>QB chart maker</h1>
+  <p id="dataline" class="dataline">Loading data…</p>
+</header>
+
+<div class="tabs" role="tablist">
+  <button role="tab" id="tab-scatter" class="tab on" aria-selected="true" data-tab="scatter">Scatter</button>
+  <button role="tab" id="tab-funnel" class="tab" aria-selected="false" data-tab="funnel">Funnel</button>
+</div>
+
+<main class="layout">
+  <section class="stage">
+    <div id="chart" class="chart" aria-label="Chart preview"></div>
+    <p id="status" class="status" role="status"></p>
+    <button id="zoom" class="ghost" type="button" aria-pressed="false">Zoom chart (scroll to pan)</button>
+    <button id="export" class="primary" type="button">Download PNG</button>
+  </section>
+
+  <aside class="controls">
+    <fieldset>
+      <legend>Data</legend>
+      <div class="seg" role="radiogroup" aria-label="Data source">
+        <label><input type="radio" name="mode" value="free" checked> Free nflverse stats</label>
+        <label><input type="radio" name="mode" value="paste"> Paste my own numbers</label>
+      </div>
+
+      <div id="free-ctl">
+        <label>Season <select id="season"></select></label>
+        <label>Min dropbacks <input id="min" type="number" min="0" max="1000" step="10" value="150" inputmode="numeric"></label>
+        <label><span id="qb-label">Highlight QB</span> <select id="qb"></select></label>
+      </div>
+    </fieldset>
+
+    <fieldset id="scatter-ctl">
+      <legend>Scatter</legend>
+      <div id="paste-scatter" hidden>
+        <label>Paste CSV: <code>name,x,y</code> (header row optional)
+          <textarea id="csv" rows="7" spellcheck="false" placeholder="name,your own stat X,your own stat Y&#10;Alex Example,2.9,4.2&#10;Jordan Sample,3.1,6.8"></textarea>
+        </label>
+        <label>Highlight <select id="qb-paste"></select></label>
+        <p id="csv-msg" class="hint"></p>
+      </div>
+      <div id="stat-pick">
+        <label>X axis <select id="xstat"></select></label>
+        <label>Y axis <select id="ystat"></select></label>
+      </div>
+      <label>X axis label <input id="t-xlabel" type="text"></label>
+      <label>Y axis label <input id="t-ylabel" type="text"></label>
+      <div class="two">
+        <label>Top-left note <input id="t-q_tl" type="text"></label>
+        <label>Top-right note <input id="t-q_tr" type="text"></label>
+        <label>Bottom-left note <input id="t-q_bl" type="text"></label>
+        <label>Bottom-right note <input id="t-q_br" type="text"></label>
+      </div>
+    </fieldset>
+
+    <fieldset id="funnel-ctl" hidden>
+      <legend>Funnel</legend>
+      <div id="paste-funnel" hidden>
+        <label>QB name <input id="c-name" type="text" value="My QB"></label>
+        <label>Top box label <input id="t-f0" type="text"></label>
+        <label>Top box number <input id="c-db" type="number" min="0" inputmode="numeric" value="239"></label>
+        <p class="hint">Tip: rename the top box and branches to match your own stats.</p>
+        <div class="two">
+          <label>Branch 1 label <input id="t-f1" type="text"></label>
+          <label>Branch 1 count <input id="c-n1" type="number" min="0" inputmode="numeric" value="48"></label>
+          <label>Branch 1 first downs <input id="c-fd1" type="number" min="0" inputmode="numeric" value="15"></label>
+          <span></span>
+          <label>Branch 2 label <input id="t-f2" type="text"></label>
+          <label>Branch 2 count <input id="c-n2" type="number" min="0" inputmode="numeric" value="9"></label>
+          <label>Branch 2 first downs <input id="c-fd2" type="number" min="0" inputmode="numeric" value="6"></label>
+          <span></span>
+          <label>Branch 3 label (optional) <input id="t-f3" type="text"></label>
+          <label>Branch 3 count <input id="c-n3" type="number" min="0" inputmode="numeric" value="0"></label>
+        </div>
+      </div>
+      <div id="free-funnel-labels" class="two">
+        <label>Branch 1 label <input id="t-f1b" type="text"></label>
+        <label>Branch 2 label <input id="t-f2b" type="text"></label>
+        <label>Branch 3 label <input id="t-f3b" type="text"></label>
+      </div>
+      <label>Takeaway <textarea id="t-takeaway" rows="3"></textarea></label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Text &amp; size</legend>
+      <label>Title <textarea id="t-title" rows="2"></textarea></label>
+      <label>Subtitle <textarea id="t-subtitle" rows="2"></textarea></label>
+      <label id="source-row" hidden>Source line <input id="t-source" type="text"></label>
+      <label>Image size
+        <select id="size"><option value="1350">1080 × 1350 (portrait)</option><option value="1080">1080 × 1080 (square)</option></select>
+      </label>
+      <button id="reset-text" type="button" class="ghost">Reset text to auto</button>
+    </fieldset>
+  </aside>
+</main>
+
+<footer class="foot"><span id="credit">Data: nflverse</span> · Free &amp; offline-friendly · No NFL logos or team marks</footer>
+
+<script src="vendor/d3.min.js"></script>
+<script src="data/qb-data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
