@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Download free nflverse public data and write compact per-QB season stats.
 
-Sources (all nflverse-data GitHub releases, CC-BY 4.0):
-  pbp/play_by_play_<season>.csv.gz   play-by-play (dropbacks, sacks, scrambles, first downs, EPA)
+Sources (all nflverse-data GitHub releases):
+  pbp/play_by_play_<season>.csv.gz   play-by-play (dropbacks, sacks, scrambles, first downs, EPA)   CC-BY 4.0
   nextgen_stats/ngs_passing.csv.gz   Next Gen Stats passing, season rows (week 0) -> avg_time_to_throw
   players/players.csv                gsis_id -> full display name
+  ftn_charting/ftn_charting_<season>.csv   FTN Data manual play charting (QB-fault sack, out of pocket),
+                                     joined to pbp on game_id=nflverse_game_id and play_id=nflverse_play_id.
+                                     CC-BY-SA 4.0, attribution "FTN Data via nflverse" (see README / data/LICENSE-DATA.txt)
 
 Usage:  python3 tools/fetch_data.py [--seasons 2026 2025] [--min-dropbacks 10]
 Needs:  python3, pandas, requests.   Regular season only.
@@ -19,7 +22,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "app", "data") if os.path.isdir(os.path.join(ROOT, "app")) else os.path.join(ROOT, "data")
 
 PBP_COLS = ["season", "season_type", "week", "id", "name", "qb_dropback", "qb_scramble", "sack",
-            "pass_attempt", "first_down_pass", "first_down_rush", "epa", "play_type"]
+            "pass_attempt", "first_down_pass", "first_down_rush", "epa", "play_type", "game_id", "play_id", "two_point_attempt"]
+FTN_COLS = ["nflverse_game_id", "nflverse_play_id", "is_qb_out_of_pocket", "is_qb_fault_sack"]
+TRUE = [True, "TRUE", "True", "true"]
 
 
 def get(url, retries=3):
@@ -50,6 +55,21 @@ def season_table(season, names, ngs, min_db):
     d = d[d.play_type.isin(["pass", "run"])]
     if d.empty:
         return None
+    d["pdb"] = (d.qb_scramble != 1) & (d.two_point_attempt != 1)   # "pass dropbacks": excl. scrambles and 2-pt tries
+    # --- FTN Data charting (optional): left join on game + play id ---
+    fraw = get(f"{BASE}/ftn_charting/ftn_charting_{season}.csv")
+    ftn_through = None
+    if fraw is not None:
+        f = pd.read_csv(io.BytesIO(fraw), usecols=FTN_COLS + ["week"], low_memory=False)
+        f = f.drop_duplicates(["nflverse_game_id", "nflverse_play_id"])
+        d = d.merge(f[FTN_COLS], left_on=["game_id", "play_id"], right_on=["nflverse_game_id", "nflverse_play_id"], how="left")
+        d["ftn"] = d.nflverse_play_id.notna()
+        d["oop"] = d.is_qb_out_of_pocket.isin(TRUE)
+        # a "QB-fault sack" only counts on plays the play-by-play also calls a sack
+        d["fault"] = d.is_qb_fault_sack.isin(TRUE) & (d.sack == 1)
+        ftn_through = int(d[d.ftn].week.max()) if d.ftn.any() else None
+    else:
+        d["ftn"] = False; d["oop"] = False; d["fault"] = False
     through = int(d.week.max())
     qbs = []
     for gid, g in d.groupby("id"):
@@ -60,7 +80,20 @@ def season_table(season, names, ngs, min_db):
         scr = g[g.qb_scramble == 1]
         thr = g[(g.pass_attempt == 1) & (g.sack != 1)]  # nflverse flags sacks as pass_attempt=1; exclude them
         n = ngs.get(gid, {})
-        qbs.append({
+        ftn_ok = bool(g.ftn.mean() >= 0.9)   # only trust FTN fields when (nearly) every dropback was charted
+        row_ftn = {"fault_sacks": None, "pass_dropbacks": None, "fault_sack_rate": None, "oop": None, "oop_rate": None, "oop_throws": None,
+                   "oop_throw_fd": None, "oop_scrambles": None, "oop_scramble_fd": None, "oop_sacks": None}
+        if ftn_ok:
+            o = g[g.oop]
+            othr = o[(o.pass_attempt == 1) & (o.sack != 1)]
+            oscr = o[o.qb_scramble == 1]
+            fs = int(g.fault.sum()); pdb = int(g.pdb.sum())
+            row_ftn = {"fault_sacks": fs, "pass_dropbacks": pdb, "fault_sack_rate": round(100.0 * fs / pdb, 2) if pdb else None,
+                       "oop": len(o), "oop_rate": round(100.0 * len(o) / db, 2),
+                       "oop_throws": len(othr), "oop_throw_fd": int(othr.first_down_pass.fillna(0).sum()),
+                       "oop_scrambles": len(oscr), "oop_scramble_fd": int(oscr.first_down_rush.fillna(0).sum()),
+                       "oop_sacks": int((o.sack == 1).sum())}
+        qbs.append({**row_ftn,
             "id": gid,
             "name": names.get(gid) or g.name.iloc[0],
             "dropbacks": db,
@@ -79,7 +112,13 @@ def season_table(season, names, ngs, min_db):
             "aggr": round(n["aggr"], 1) if n.get("aggr") == n.get("aggr") and n.get("aggr") else None,
         })
     qbs.sort(key=lambda q: -q["dropbacks"])
-    return {"through_week": through, "qbs": qbs}
+    out = {"through_week": through, "qbs": qbs, "ftn_through_week": ftn_through}
+    if ftn_through:
+        c = d[d.ftn]
+        out["ftn_league"] = {"dropbacks": len(c), "pass_dropbacks": int(c.pdb.sum()), "fault_sacks": int(c.fault.sum()),
+                             "fault_sack_rate": round(100.0 * c.fault.sum() / c.pdb.sum(), 2),
+                             "oop": int(c.oop.sum()), "oop_rate": round(100.0 * c.oop.sum() / len(c), 2)}
+    return out
 
 
 def main():
@@ -107,7 +146,7 @@ def main():
             print(f"season {s}: no data yet, skipped", file=sys.stderr)
             continue
         out["seasons"][str(s)] = t
-        print(f"season {s}: {len(t['qbs'])} QBs through week {t['through_week']}")
+        print(f"season {s}: {len(t['qbs'])} QBs through week {t['through_week']} (FTN through week {t['ftn_through_week']}) league {t.get('ftn_league')}")
 
     if not out["seasons"]:
         sys.exit("no seasons downloaded")
@@ -115,7 +154,9 @@ def main():
     out["data_date"] = timestamp("pbp")  # nflverse's own last-updated stamp (US Eastern)
     out["ngs_date"] = timestamp("nextgen_stats")
     out["fetched"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    out["ftn_date"] = timestamp("ftn_charting")
     out["credit"] = "Data: nflverse (CC-BY 4.0) - github.com/nflverse/nflverse-data"
+    out["credit_ftn"] = "QB-fault sacks and left-the-pocket: FTN Data via nflverse (CC-BY-SA 4.0)"
     os.makedirs(OUT, exist_ok=True)
     txt = json.dumps(out, separators=(",", ":"))
     with open(os.path.join(OUT, "qb.json"), "w") as f:

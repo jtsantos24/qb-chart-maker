@@ -21,12 +21,17 @@
     { k: 'pass_fd_pct', label: 'Pass first-down %', fmt: function (v) { return v.toFixed(1) + '%'; }, lo: 'throws rarely move the chains', hi: 'throws often move the chains' },
     { k: 'epa_db', label: 'EPA per dropback', fmt: function (v) { return (v >= 0 ? '+' : '') + v.toFixed(2); }, lo: 'costs his offense', hi: 'adds to his offense' },
     { k: 'air_yds', label: 'Avg intended air yards', fmt: f1, lo: 'short throws', hi: 'deep throws' },
-    { k: 'aggr', label: 'Aggressiveness (% tight-window throws)', fmt: f1, lo: 'plays it safe', hi: 'tests tight windows' }
+    { k: 'aggr', label: 'Aggressiveness (% tight-window throws)', fmt: f1, lo: 'plays it safe', hi: 'tests tight windows' },
+    // FTN Data charting (via nflverse, CC-BY-SA 4.0): only filled when a QB's dropbacks are (nearly) all charted
+    { k: 'fault_sack_rate', ftn: true, label: 'QB-fault sacks per 100 pass dropbacks (FTN)', fmt: f1, lo: 'few QB-fault sacks', hi: 'many QB-fault sacks' },
+    { k: 'fault_sacks', ftn: true, label: 'QB-fault sacks (FTN)', fmt: f0, lo: 'few QB-fault sacks', hi: 'many QB-fault sacks' },
+    { k: 'oop_rate', ftn: true, label: 'Left the pocket per 100 dropbacks (FTN)', fmt: f1, lo: 'stays in the pocket', hi: 'leaves the pocket often' },
+    { k: 'oop', ftn: true, label: 'Dropbacks that left the pocket (FTN)', fmt: f0, lo: 'rarely leaves the pocket', hi: 'leaves the pocket a lot' }
   ];
   var SB = {}; STATS.forEach(function (s) { SB[s.k] = s; });
 
   // ---- state ----
-  var S = { tab: 'scatter', mode: 'free', season: D.latest, min: 150, qb: null, x: 'ttt', y: 'sack_rate', size: 1350, csv: '', qbPaste: '' };
+  var S = { tab: 'scatter', mode: 'free', season: D.latest, min: 150, qb: null, x: 'ttt', y: 'fault_sack_rate', ftype: 'oop', size: 1350, csv: '', qbPaste: '' };
   var T = {};        // editable text values
   var dirty = {};    // keys the user has typed in (not overwritten by auto text)
   var hiddenLabels = 0;
@@ -82,15 +87,23 @@
     y = text(svg, { x: 60, y: y + 46, text: curT('subtitle'), size: 28, fill: MUT, width: W - 120, lh: 36 });
     return y + 24;
   }
+  function usesFtn() {
+    if (S.mode !== 'free') return false;
+    return S.tab === 'funnel' ? S.ftype === 'oop' : !!((SB[S.x] || {}).ftn || (SB[S.y] || {}).ftn);
+  }
+  // returns the y of the first footer line (so layouts can keep clear of it)
   function footer(svg, W, H) {
     var src;
     if (S.mode === 'paste') src = T.source;
     else {
       var s = D.seasons[S.season];
-      src = 'Data: nflverse · ' + S.season + ' regular season, through week ' + s.through_week + ' · updated ' + (D.data_date || '').slice(0, 10);
+      src = 'Data: nflverse (CC-BY 4.0) · ' + S.season + ' regular season, through week ' + s.through_week + ' · updated ' + (D.data_date || '').slice(0, 10);
+      if (usesFtn()) src += '\nQB-fault sacks / left the pocket: FTN Data via nflverse (CC-BY-SA 4.0), charted through week ' + (s.ftn_through_week || '?');
     }
-    text(svg, { x: 60, y: H - 44, text: src, size: 20, fill: MUT, width: W - 120 });
+    var n = wrap(src, 20, 400, W - 120).length, y0 = H - 44 - (n - 1) * 25;
+    text(svg, { x: 60, y: y0, text: src, size: 20, fill: MUT, width: W - 120, lh: 25 });
     text(svg, { x: W - 60, y: H - 16, text: 'QB chart maker', size: 16, fill: '#9aa4b5', anchor: 'end' });
+    return y0 - 20;
   }
 
   // ---- data access ----
@@ -137,6 +150,12 @@
     }
     var q = seasonQBs().filter(function (z) { return z.id === S.qb; })[0];
     if (!q) return null;
+    if (S.ftype === 'oop') {
+      if (q.oop == null) return { name: q.name, noFtn: true, db: 0, branches: [] };
+      var ob = [{ label: T.f1, n: q.oop_throws, fd: q.oop_throw_fd }, { label: T.f2, n: q.oop_scrambles, fd: q.oop_scramble_fd }];
+      if (q.oop_sacks > 0) ob.push({ label: T.f3, n: q.oop_sacks, fd: null });
+      return { name: q.name, top: T.f0, db: q.oop, allDb: q.dropbacks, branches: ob };
+    }
     var br = [{ label: T.f1, n: q.pass_att, fd: q.pass_fd }, { label: T.f2, n: q.scrambles, fd: q.scramble_fd }];
     if (q.sacks > 0) br.push({ label: T.f3, n: q.sacks, fd: null });
     return { name: q.name, top: T.f0, db: q.dropbacks, branches: br };
@@ -156,6 +175,13 @@
     var q = seasonQBs().filter(function (z) { return z.id === id; })[0];
     return q ? q.name : '';
   }
+  // pooled QB-fault rate of the QBs currently on the chart (only when that stat is on an axis)
+  function pooledNote() {
+    if (S.x !== 'fault_sack_rate' && S.y !== 'fault_sack_rate') return '';
+    var f = 0, d = 0;
+    freePoints().forEach(function (p) { var q = seasonQBs().filter(function (z) { return z.id === p.id; })[0]; if (q && q.pass_dropbacks) { f += q.fault_sacks; d += q.pass_dropbacks; } });
+    return d ? ' Pooled QB-fault rate for these QBs: ' + (100 * f / d).toFixed(1) + ' per 100.' : '';
+  }
   function autoText() {
     var A = {}, s = D.seasons[S.season], nm = qbName(hlId());
     var xs = SB[S.x], ys = SB[S.y];
@@ -167,14 +193,16 @@
       A.q_tl = A.q_tr = A.q_bl = A.q_br = '';
     } else {
       A.xlabel = xs.label; A.ylabel = ys.label;
-      A.title = S.season + ' QBs: ' + ys.label.toLowerCase().replace(/\(.*\)/, '').trim() + ' vs ' + xs.label.toLowerCase().replace(/\(.*\)/, '').trim();
+      var lc = function (l) { return l.toLowerCase().replace(/\(.*\)/, '').trim().replace(/qb-fault/g, 'QB-fault'); };
+      A.title = S.season + ' QBs: ' + lc(ys.label) + ' vs ' + lc(xs.label);
       var p = freePoints().filter(function (z) { return z.id === S.qb; })[0];
-      A.subtitle = (p ? nm + ': ' + xs.fmt(p.x) + ' · ' + ys.fmt(p.y) + '. ' : '') + 'QBs with ' + S.min + '+ dropbacks, ' + S.season + ' season through week ' + s.through_week + '.';
+      A.subtitle = (p ? nm + ': ' + xs.fmt(p.x) + ' · ' + ys.fmt(p.y) + '. ' : '') + 'QBs with ' + S.min + '+ dropbacks, ' + S.season + ' season through week ' + s.through_week + '.' + pooledNote();
       A.q_tl = cap(xs.lo + ' · ' + ys.hi); A.q_tr = cap(xs.hi + ' · ' + ys.hi);
       A.q_bl = cap(xs.lo + ' · ' + ys.lo); A.q_br = cap(xs.hi + ' · ' + ys.lo);
     }
     // funnel
     A.f0 = 'Dropbacks'; A.f1 = S.mode === 'paste' ? 'Threw' : 'Stayed and threw'; A.f2 = S.mode === 'paste' ? 'Ran' : 'Scrambled'; A.f3 = S.mode === 'paste' ? 'Other' : 'Sacked';
+    if (S.mode === 'free' && S.ftype === 'oop') { A.f0 = 'Left the pocket'; A.f1 = 'Threw on the move'; A.f2 = 'Ran'; A.f3 = 'Sacked out of the pocket'; }
     return A;
   }
   var FKEYS = ['f0', 'f1', 'f2', 'f3'];
@@ -187,8 +215,8 @@
     {
       var key = function (k) { return 'F:' + k; };
       var fa = {
-        title: S.mode === 'paste' ? nm + ': what happens on dropbacks' : nm + ': what happens on a dropback',
-        subtitle: S.mode === 'paste' ? 'Your own numbers' : S.season + ' regular season through week ' + D.seasons[S.season].through_week + ' · scrambles vs throws, first-down rate for each',
+        title: S.mode === 'paste' ? nm + ': what happens on dropbacks' : S.ftype === 'oop' ? nm + ': what happens when he leaves the pocket' : nm + ': what happens on a dropback',
+        subtitle: S.mode === 'paste' ? 'Your own numbers' : S.ftype === 'oop' && f && f.allDb ? S.season + ' regular season through week ' + D.seasons[S.season].through_week + ' · ' + f.db + ' of ' + f.allDb + ' dropbacks (' + (100 * f.db / f.allDb).toFixed(1) + '%) left the pocket · first-down rate for each' : S.season + ' regular season through week ' + D.seasons[S.season].through_week + ' · scrambles vs throws, first-down rate for each',
         takeaway: autoTakeaway(f)
       };
       Object.keys(fa).forEach(function (k) { if (!dirty[key(k)]) T[key(k)] = fa[k]; });
@@ -313,7 +341,8 @@
     var W = 1080, H = S.size, svg = newSvg(W, H), f = funnelData();
     var compact = H < 1200;
     var top = header(svg, W);
-    footer(svg, W, H);
+    var footTop = footer(svg, W, H);
+    if (f && f.noFtn) { text(svg, { x: W / 2, y: H / 2, text: 'No FTN charting for ' + f.name + ' in ' + S.season + '. Pick another QB or season, or use “All dropbacks”.', size: 32, fill: MUT, anchor: 'middle', width: 800 }); $('status').textContent = ''; return; }
     if (!f || f.db <= 0) { text(svg, { x: W / 2, y: H / 2, text: 'Pick a QB or enter a top-box number above zero.', size: 32, fill: MUT, anchor: 'middle', width: 800 }); return; }
     var X0 = 80, FW = W - 160, barY = top + 20, barH = compact ? 78 : 96, cardY = barY + barH + (compact ? 120 : 190), cardH = compact ? 330 : 400;
     var k = f.branches.length, gap = 24, cw = (FW - gap * (k - 1)) / k;
@@ -359,7 +388,7 @@
     var status = [];
     if (over) status.push('Branch counts add up to more than the top number.');
     else if (Math.abs(cum - total) > 0.5) status.push('Branch counts add to ' + Math.round(cum) + ', top number is ' + Math.round(total) + ' (gap is left blank).');
-    if (ty0 + (T['F:takeaway'] ? th : 0) > H - 80) status.push('Takeaway is long; it may overlap the footer. Shorten it or use the portrait size.');
+    if (ty0 + (T['F:takeaway'] ? th : 0) > footTop) status.push('Takeaway is long; it may overlap the footer. Shorten it or use the portrait size.');
     $('status').textContent = status.join(' ');
   }
 
@@ -392,7 +421,7 @@
     $('scatter-ctl').hidden = !sc; $('funnel-ctl').hidden = sc;
     $('free-ctl').hidden = paste;
     $('paste-scatter').hidden = !(sc && paste); $('stat-pick').hidden = paste;
-    $('paste-funnel').hidden = !(!sc && paste); $('free-funnel-labels').hidden = paste;
+    $('paste-funnel').hidden = !(!sc && paste); $('free-funnel-labels').hidden = paste; $('free-funnel-type').hidden = paste;
     $('source-row').hidden = !paste;
     $('min').closest('label').hidden = !sc;
     $('tab-scatter').classList.toggle('on', sc); $('tab-funnel').classList.toggle('on', !sc);
@@ -405,11 +434,21 @@
     if (/^f\d$/.test(k)) { var o = $('t-' + k + (id.slice(-1) === 'b' ? '' : 'b')); if (o) o.value = e.target.value; }
     draw();
   }
+  // honest context for the FTN QB-fault stat: charters' flags can be revised, and seasons are not directly comparable
+  function ftnNote() {
+    if (S.x !== 'fault_sack_rate' && S.y !== 'fault_sack_rate') return '';
+    var cur = D.seasons[S.season], lg = cur && cur.ftn_league;
+    if (!lg) return 'No FTN charting for this season yet.';
+    var other = Object.keys(D.seasons).filter(function (k) { return k !== S.season && D.seasons[k].ftn_league; }).sort(function (a, b) { return b - a; })[0];
+    var t = 'FTN charting through week ' + cur.ftn_through_week + '. All-QB rate ' + lg.fault_sack_rate.toFixed(1) + ' per 100 pass dropbacks in ' + S.season;
+    if (other) t += ' vs ' + D.seasons[other].ftn_league.fault_sack_rate.toFixed(1) + ' in ' + other;
+    return t + '. QB-fault is a charter’s judgement and flags can change, so compare QBs within one season.';
+  }
   function draw() {
     if (S.tab === 'scatter') {
       // scatter keeps its own title/subtitle under plain keys; funnel under F:
       renderScatter();
-      $('status').textContent = S.mode === 'free' && hiddenLabels ? hiddenLabels + ' name labels hidden to avoid overlap (raise Min dropbacks to show fewer dots).' : '';
+      $('status').textContent = [S.mode === 'free' && hiddenLabels ? hiddenLabels + ' name labels hidden to avoid overlap (raise Min dropbacks to show fewer dots).' : '', S.mode === 'free' ? ftnNote() : ''].filter(Boolean).join(' ');
       if (S.mode === 'paste') $('status').textContent = PC.err || '';
     } else renderFunnel();
   }
@@ -418,7 +457,7 @@
     syncText();
     draw();
     var s = D.seasons[S.season];
-    $('dataline').textContent = 'Data: nflverse · ' + S.season + ' through week ' + s.through_week + ' · data updated ' + (D.data_date || '').slice(0, 10);
+    $('dataline').textContent = 'Data: nflverse · ' + S.season + ' through week ' + s.through_week + ' · data updated ' + (D.data_date || '').slice(0, 10) + (s.ftn_through_week ? ' · FTN charting through week ' + s.ftn_through_week : '');
   }
 
   function exportPng() {
@@ -447,7 +486,7 @@
     fillSelect($('season'), seasons.map(function (s) { return [s, s + ' (through wk ' + D.seasons[s].through_week + ')']; }), S.season);
     var opts = STATS.map(function (s) { return [s.k, s.label]; });
     fillSelect($('xstat'), opts, S.x); fillSelect($('ystat'), opts, S.y);
-    $('credit').textContent = 'Data: nflverse (CC-BY 4.0) · updated ' + (D.data_date || '').slice(0, 10);
+    $('credit').innerHTML = 'Data: <a href="https://github.com/nflverse/nflverse-data" target="_blank" rel="noopener">nflverse</a> (CC-BY 4.0) · QB-fault sacks and left-the-pocket: <a href="https://ftnfantasy.com/data" target="_blank" rel="noopener">FTN Data</a> via nflverse (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC-BY-SA 4.0</a>; charted within ~48 h of each game) · updated ' + (D.data_date || '').slice(0, 10);
     $('csv').value = ''; S.csv = '';
     refreshQBOptions(); applyVisibility(); full();
 
@@ -456,6 +495,11 @@
     });
     document.querySelectorAll('input[name=mode]').forEach(function (r) {
       r.addEventListener('change', function () { if (r.checked) { S.mode = r.value; dirty = {}; applyVisibility(); full(); } });
+    });
+    $('ftype').value = S.ftype;
+    $('ftype').addEventListener('change', function (e) {
+      S.ftype = e.target.value; ['f0', 'f1', 'f2', 'f3', 'F:title', 'F:subtitle', 'F:takeaway'].forEach(function (k) { delete dirty[k]; });
+      full();
     });
     $('season').addEventListener('change', function (e) { S.season = e.target.value; refreshQBOptions(); full(); });
     $('min').addEventListener('input', function (e) { var v = parseInt(e.target.value, 10); S.min = isNaN(v) ? 0 : Math.max(0, v); refreshQBOptions(); full(); });

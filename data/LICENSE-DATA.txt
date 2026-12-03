@@ -1,0 +1,24 @@
+QB chart maker - data licence and credit
+
+Files in this folder (qb.json, qb-data.js) are derived from public nflverse data:
+
+  * Play-by-play, Next Gen Stats, player names: nflverse-data, CC-BY 4.0
+    https://github.com/nflverse/nflverse-data  (https://creativecommons.org/licenses/by/4.0/)
+
+  * QB-fault sacks, QB out-of-pocket flags (fields fault_sacks, fault_sack_rate, pass_dropbacks, oop*, and ftn_*):
+    derived from the FTN Data charting published through nflverse (nflreadr::load_ftn_charting).
+    Source licence statement (nflreadr docs): "FTN Data manually charts plays and has graciously provided a
+    subset of their charting data to be published via the nflverse. Data is available from the 2022 season onwards
+    and is charted within 48 hours following each game. This data is released under the CC-BY-SA 4.0 Creative
+    Commons license and attribution must be made to FTN Data via nflverse"
+    https://nflreadr.nflverse.com/reference/load_ftn_charting.html
+    https://creativecommons.org/licenses/by-sa/4.0/
+    Charting provided by https://FTNFantasy.com/data
+
+Attribution: "FTN Data via nflverse" (plus nflverse for the rest).
+Changes made: play-level charting joined to play-by-play, aggregated per quarterback and season, counts and rates
+computed (see tools/fetch_data.py). No endorsement by FTN Data or nflverse is implied.
+
+Share-alike: because the FTN-derived fields are an adaptation of CC-BY-SA material, these data files are
+shared under CC-BY-SA 4.0 as a whole (the nflverse CC-BY parts can be combined into a CC-BY-SA work).
+The app's own code (HTML/JS/CSS) is separate from this data.
